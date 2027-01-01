@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const sql=await readFile(new URL("../supabase/migrations/20270102000000_initial_schema.sql",import.meta.url),"utf8");
+const dashboard=await readFile(new URL("../app/page.tsx",import.meta.url),"utf8");
+const customer=await readFile(new URL("../app/menu/[slug]/page.tsx",import.meta.url),"utf8");
+test("all exposed tables have row-level security",()=>{for(const table of ["restaurants","restaurant_tables","menu_categories","menu_items","orders","order_items","payments"])assert.match(sql,new RegExp("alter table public\\."+table+" enable row level security","i"));});
+test("public order creation validates current menu availability and server prices",()=>{assert.match(sql,/available=true/);assert.match(sql,/v_subtotal:=v_subtotal\+\(v_menu\.price\*v_qty\)/);assert.match(sql,/p_table_id/);});
+test("order lifecycle is represented in the database and dashboard",()=>{for(const status of ["received","accepted","preparing","ready","served","cancelled"])assert.ok(sql.includes("'"+status+"'")||dashboard.includes(status));});
+test("online payment is not auto-confirmed",()=>{assert.match(sql,/values\(v_order_id,p_payment_method,'pending',v_subtotal\)/);assert.match(dashboard,/p\.method!=="online"/);});
+test("customer orders use the database RPC",()=>{assert.match(customer,/rpc\("place_order"/);});
+test("unavailable items are excluded from customer menu queries",()=>{assert.match(customer,/eq\("available",true\)/);});
+test("dashboard exposes the requested operational sections",()=>{for(const section of ["Menu","Orders","Analytics","Payments"])assert.ok(dashboard.includes('label:"'+section+'"'));});
