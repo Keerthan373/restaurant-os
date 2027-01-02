@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { LayoutDashboard, Utensils, ClipboardList, ChartNoAxesCombined, CreditCard, Plus, LogOut, ChefHat, Clock3, CheckCircle2, CircleDollarSign, ToggleLeft, ToggleRight } from "lucide-react";
 
@@ -7,13 +9,54 @@ type Restaurant={id:string;name:string;slug:string};
 type Item={id:string;name:string;description:string;price:number;available:boolean;category_id:string|null};
 type Order={id:string;order_number:number;status:string;subtotal:number;created_at:string;table_id:string|null;customer_note:string;restaurant_id:string};
 type Payment={id:string;order_id:string;method:string;status:string;amount:number};
+type OrderItemSale={item_name:string;quantity:number;unit_price:number;order_id:string};
 const tabs=[{id:"overview",label:"Overview",icon:LayoutDashboard},{id:"menu",label:"Menu",icon:Utensils},{id:"orders",label:"Orders",icon:ClipboardList},{id:"analytics",label:"Analytics",icon:ChartNoAxesCombined},{id:"payments",label:"Payments",icon:CreditCard}];
 const money=(n:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(Number(n||0));
 const nextStatus:Record<string,string>={received:"accepted",accepted:"preparing",preparing:"ready",ready:"served"};
 export default function Home(){
- const [session,setSession]=useState<any>(null),[restaurant,setRestaurant]=useState<Restaurant|null>(null),[items,setItems]=useState<Item[]>([]),[orders,setOrders]=useState<Order[]>([]),[orderItems,setOrderItems]=useState<any[]>([]),[payments,setPayments]=useState<Payment[]>([]),[tab,setTab]=useState("overview"),[loading,setLoading]=useState(true),[error,setError]=useState(""),[showAdd,setShowAdd]=useState(false),[name,setName]=useState(""),[price,setPrice]=useState(""),[desc,setDesc]=useState(""),[restaurantName,setRestaurantName]=useState(""),[busy,setBusy]=useState(false);
- useEffect(()=>{if(!supabase){setLoading(false);return}supabase.auth.getSession().then(({data})=>{setSession(data.session);if(data.session)load(data.session.user.id);else setLoading(false)});const {data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>{setSession(s);if(s)load(s.user.id);else{setRestaurant(null);setLoading(false)}});return()=>subscription.unsubscribe()},[]);
- async function load(uid:string){if(!supabase)return;setLoading(true);const {data:r,error:e}=await supabase.from("restaurants").select("id,name,slug").eq("owner_id",uid).maybeSingle();if(e){setError(e.message);setLoading(false);return}if(!r){setRestaurant(null);setLoading(false);return}setRestaurant(r);const [i,o,p]=await Promise.all([supabase.from("menu_items").select("*").eq("restaurant_id",r.id).order("created_at",{ascending:false}),supabase.from("orders").select("*").eq("restaurant_id",r.id).order("created_at",{ascending:false}).limit(150),supabase.from("payments").select("*")]);setItems(i.data||[]);setOrders(o.data||[]);const orderIds=(o.data||[]).map((x:any)=>x.id);const oi=orderIds.length?await supabase.from("order_items").select("item_name,quantity,unit_price,order_id").in("order_id",orderIds):{data:[]};setOrderItems(oi.data||[]);setPayments((p.data||[]).filter((x:any)=>orderIds.includes(x.order_id)));setLoading(false)}
+ const [session,setSession]=useState<Session|null>(null),[restaurant,setRestaurant]=useState<Restaurant|null>(null),[items,setItems]=useState<Item[]>([]),[orders,setOrders]=useState<Order[]>([]),[orderItems,setOrderItems]=useState<OrderItemSale[]>([]),[payments,setPayments]=useState<Payment[]>([]),[tab,setTab]=useState("overview"),[loading,setLoading]=useState(Boolean(supabase)),[error,setError]=useState(""),[showAdd,setShowAdd]=useState(false),[name,setName]=useState(""),[price,setPrice]=useState(""),[desc,setDesc]=useState(""),[restaurantName,setRestaurantName]=useState(""),[busy,setBusy]=useState(false);
+ useEffect(()=>{
+  if(!supabase)return;
+  let active=true;
+  void supabase.auth.getSession().then(({data})=>{
+    if(!active)return;
+    setSession(data.session);
+    if(data.session)void load(data.session.user.id);
+    else setLoading(false);
+  });
+  const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,nextSession)=>{
+    if(!active)return;
+    setSession(nextSession);
+    if(nextSession)void load(nextSession.user.id);
+    else{setRestaurant(null);setLoading(false)}
+  });
+  return()=>{active=false;subscription.unsubscribe()};
+ },[]);
+ async function load(uid:string){
+  if(!supabase)return;
+  setLoading(true);
+  const {data:r,error:e}=await supabase.from("restaurants").select("id,name,slug").eq("owner_id",uid).maybeSingle();
+  if(e){setError(e.message);setLoading(false);return}
+  if(!r){setRestaurant(null);setLoading(false);return}
+  setRestaurant(r as Restaurant);
+  const [i,o,p]=await Promise.all([
+    supabase.from("menu_items").select("*").eq("restaurant_id",r.id).order("created_at",{ascending:false}),
+    supabase.from("orders").select("*").eq("restaurant_id",r.id).order("created_at",{ascending:false}).limit(150),
+    supabase.from("payments").select("*")
+  ]);
+  const menuRows=(i.data||[]) as Item[];
+  const orderRows=(o.data||[]) as Order[];
+  const paymentRows=(p.data||[]) as Payment[];
+  setItems(menuRows);
+  setOrders(orderRows);
+  const orderIds=orderRows.map(row=>row.id);
+  const oi=orderIds.length
+    ? await supabase.from("order_items").select("item_name,quantity,unit_price,order_id").in("order_id",orderIds)
+    : {data:[]};
+  setOrderItems((oi.data||[]) as OrderItemSale[]);
+  setPayments(paymentRows.filter(row=>orderIds.includes(row.order_id)));
+  setLoading(false);
+ }
  async function setup(){if(!supabase||!session)return;setBusy(true);const slug=restaurantName.toLowerCase().trim().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");const {data,error:e}=await supabase.from("restaurants").insert({owner_id:session.user.id,name:restaurantName,slug}).select().single();if(e){setError(e.message)}else{await supabase.from("restaurant_tables").insert([{restaurant_id:data.id,label:"Table 1"},{restaurant_id:data.id,label:"Table 2"},{restaurant_id:data.id,label:"Table 3"}]);await load(session.user.id)}setBusy(false)}
  async function addItem(){if(!supabase||!restaurant||!name.trim()||Number(price)<0)return;setBusy(true);const {error:e}=await supabase.from("menu_items").insert({restaurant_id:restaurant.id,name:name.trim(),description:desc,price:Number(price),available:true});if(e)setError(e.message);else{setName("");setPrice("");setDesc("");setShowAdd(false);await load(session.user.id)}setBusy(false)}
  async function toggleItem(item:Item){if(!supabase)return;const {error:e}=await supabase.from("menu_items").update({available:!item.available}).eq("id",item.id);if(e)setError(e.message);else setItems(v=>v.map(x=>x.id===item.id?{...x,available:!x.available}:x))}
@@ -55,10 +98,10 @@ export default function Home(){
  const total=orders.filter(o=>o.status!=="cancelled").reduce((s,o)=>s+Number(o.subtotal),0),pending=orders.filter(o=>o.status==="received").length,paid=payments.filter(p=>p.status==="paid").reduce((s,p)=>s+Number(p.amount),0);
  const itemStats=useMemo(()=>{const map=new Map<string,number>();for(const item of items)map.set(item.name,0);for(const row of orderItems)map.set(row.item_name,(map.get(row.item_name)||0)+Number(row.quantity));return Array.from(map.entries()).map(([name,quantity])=>({name,quantity})).sort((a,b)=>b.quantity-a.quantity)},[orderItems,items]);const unitsSold=orderItems.reduce((s,row)=>s+Number(row.quantity),0);
  if(loading)return <main className="shell"><div className="panel card">Loading restaurant workspace…</div></main>;
- if(!session)return <main className="shell"><div className="panel card" style={{maxWidth:500,margin:"10vh auto",padding:32}}><div style={{display:"flex",alignItems:"center",gap:10,color:"#246b4b"}}><ChefHat/> <b>TABLEFLOW</b></div><h1 style={{fontFamily:"Manrope",fontSize:32,marginBottom:6}}>Run your restaurant.<br/>Not your paperwork.</h1><p className="muted">Sign in to manage your menu, orders and payments.</p><a className="btn" style={{display:"inline-block",textDecoration:"none",marginTop:18}} href="/login">Continue to sign in</a></div></main>;
+ if(!session)return <main className="shell"><div className="panel card" style={{maxWidth:500,margin:"10vh auto",padding:32}}><div style={{display:"flex",alignItems:"center",gap:10,color:"#246b4b"}}><ChefHat/> <b>TABLEFLOW</b></div><h1 style={{fontFamily:"Manrope",fontSize:32,marginBottom:6}}>Run your restaurant.<br/>Not your paperwork.</h1><p className="muted">Sign in to manage your menu, orders and payments.</p><Link className="btn" style={{display:"inline-block",textDecoration:"none",marginTop:18}} href="/login">Continue to sign in</Link></div></main>;
  if(!restaurant)return <main className="shell"><div className="panel card" style={{maxWidth:520,margin:"8vh auto",padding:30}}><span className="pill green">FIRST-TIME SETUP</span><h1 style={{fontFamily:"Manrope"}}>Set up your restaurant</h1><p className="muted">Create your workspace. You can add menu items and tables next.</p><input className="field" placeholder="Restaurant name" value={restaurantName} onChange={e=>setRestaurantName(e.target.value)}/><button className="btn" style={{marginTop:12,width:"100%"}} disabled={!restaurantName.trim()||busy} onClick={setup}>{busy?"Creating…":"Create restaurant"}</button>{error&&<p style={{color:"#b33"}}>{error}</p>}</div></main>;
  return <main className="shell"><header style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:24}}><div style={{display:"flex",alignItems:"center",gap:12}}><div style={{background:"#e7f1e9",padding:11,borderRadius:13,color:"#226b4c"}}><ChefHat size={23}/></div><div><b style={{fontFamily:"Manrope",fontSize:19}}>Tableflow</b><div className="muted" style={{fontSize:12}}>RESTAURANT OS</div></div></div><div style={{display:"flex",alignItems:"center",gap:12}}><span className="muted hide-mobile">{restaurant.name}</span><button className="btn-light" onClick={()=>supabase?.auth.signOut()}><LogOut size={16}/></button></div></header>
- <div className="layout" style={{display:"grid",gridTemplateColumns:"210px 1fr",gap:22,alignItems:"start"}}><aside className="sidebar panel" style={{padding:10,position:"sticky",top:18}}><div className="muted" style={{fontSize:11,fontWeight:800,padding:"10px 12px",letterSpacing:1}}>WORKSPACE</div>{tabs.map(t=><button key={t.id} className={"navbtn "+(tab===t.id?"active":"")} onClick={()=>setTab(t.id)}><t.icon size={18}/>{t.label}</button>)}<div style={{borderTop:"1px solid var(--line)",margin:"12px 4px",padding:"14px 10px"}}><div className="muted" style={{fontSize:11}}>CUSTOMER MENU</div><a href={"/menu/"+restaurant.slug} target="_blank" style={{fontWeight:700,color:"#246b4b",fontSize:13}}>Open QR menu ↗</a></div></aside>
+ <div className="layout" style={{display:"grid",gridTemplateColumns:"210px 1fr",gap:22,alignItems:"start"}}><aside className="sidebar panel" style={{padding:10,position:"sticky",top:18}}><div className="muted" style={{fontSize:11,fontWeight:800,padding:"10px 12px",letterSpacing:1}}>WORKSPACE</div>{tabs.map(t=><button key={t.id} className={"navbtn "+(tab===t.id?"active":"")} onClick={()=>setTab(t.id)}><t.icon size={18}/>{t.label}</button>)}<div style={{borderTop:"1px solid var(--line)",margin:"12px 4px",padding:"14px 10px"}}><div className="muted" style={{fontSize:11}}>CUSTOMER MENU</div><Link href={"/menu/"+restaurant.slug} target="_blank" style={{fontWeight:700,color:"#246b4b",fontSize:13}}>Open QR menu ↗</Link></div></aside>
  <section style={{minWidth:0}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,marginBottom:18}}><div><h1 style={{fontFamily:"Manrope",fontSize:27,margin:"0 0 4px"}}>{tabs.find(t=>t.id===tab)?.label}</h1><p className="muted" style={{margin:0,fontSize:13}}>{tab==="overview"?"Here’s what’s happening today.":tab==="menu"?"Keep your customer menu accurate.":tab==="orders"?"Track every order from received to served.":tab==="analytics"?"Understand sales and item performance.":"Reconcile cash, UPI and online payments."}</p></div>{tab==="menu"&&<button className="btn" onClick={()=>setShowAdd(!showAdd)}><Plus size={16} style={{verticalAlign:"middle"}}/> Add item</button>}</div>
  {error&&<div className="panel card" style={{marginBottom:12,color:"#a43c3c"}}>{error}<button onClick={()=>setError("")} style={{float:"right",border:0,background:"none"}}>×</button></div>}
  {tab==="overview"&&<><div className="gridstats">{[{label:"Orders today",value:orders.filter(o=>new Date(o.created_at).toDateString()===new Date().toDateString()).length,sub:"All order statuses",icon:ClipboardList},{label:"Gross sales",value:money(total),sub:"Non-cancelled orders",icon:CircleDollarSign},{label:"Awaiting action",value:pending,sub:"New orders",icon:Clock3},{label:"Payments received",value:money(paid),sub:"Marked as paid",icon:CheckCircle2}].map((s)=><div className="panel card" key={s.label}><div className="muted" style={{fontSize:13}}>{s.label}</div><div style={{fontSize:26,fontWeight:800,fontFamily:"Manrope",margin:"10px 0 4px"}}>{s.value}</div><div className="muted" style={{fontSize:12}}>{s.sub}</div></div>)}</div><div className="panel" style={{marginTop:18}}><div style={{padding:18,display:"flex",justifyContent:"space-between"}}><b>Recent orders</b><button className="btn-light" onClick={()=>setTab("orders")}>View all</button></div><div className="tablewrap"><table><thead><tr><th>Order</th><th>Table</th><th>Time</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.slice(0,6).map(o=><tr key={o.id}><td>#{o.order_number}</td><td>{o.table_id?"Table":"—"}</td><td>{new Date(o.created_at).toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})}</td><td>{money(o.subtotal)}</td><td><span className="pill">{o.status}</span></td></tr>)}{!orders.length&&<tr><td colSpan={5} className="muted">No orders yet. Share your QR menu to receive the first order.</td></tr>}</tbody></table></div></div></>}
